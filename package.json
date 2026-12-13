@@ -1,6 +1,6 @@
 {
   "name": "@seokju-na/aws-emulator-node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AWS Emulator (aws/aws-emulator) embedded in-process in Node.js via napi-rs",
   "license": "MIT",
   "author": "Seokju Na",
