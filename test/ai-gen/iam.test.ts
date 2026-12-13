@@ -1557,7 +1557,7 @@ describe('iam', () => {
     await expect(
       iam.send(
         new GetRoleTemplateVersionCommand({
-          TemplateArn: 'arn:aws:iam::aws:role-template/ReadOnly',
+          TemplateArn: 'arn:aws:iam::aws:role-template/ec2.amazonaws.com/ReadOnly:1',
         }),
       ),
     ).rejects.toThrow(/cannot be found/);
@@ -2182,7 +2182,9 @@ describe('iam', () => {
       }),
     );
     const res = await iam.send(new ListRolesCommand({}));
-    expect(res.Roles?.map((role) => role.RoleName)).toEqual(['role-a', 'role-b']);
+    // The account also holds AWS's service-linked roles (path `/aws-service-role/`).
+    const created = res.Roles?.filter((role) => !role.Path?.startsWith('/aws-service-role/'));
+    expect(created?.map((role) => role.RoleName)).toEqual(['role-a', 'role-b']);
   });
 
   it('ListSAMLProviderTags', async () => {

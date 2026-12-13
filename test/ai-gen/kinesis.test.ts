@@ -134,8 +134,9 @@ describe('kinesis', () => {
         },
       }),
     );
-    const ChannelARN = ChannelDescription?.ChannelARN;
-    expect(ChannelARN).toContain(':channel/created-channel');
+    // The ARN ends in a generated id, not the channel's name.
+    expect(ChannelDescription?.ChannelARN).toMatch(/:channel\/[0-9a-f]+$/);
+    expect(ChannelDescription?.ChannelName).toBe('created-channel');
   });
 
   it('CreateStream', async () => {
@@ -1202,7 +1203,7 @@ describe('kinesis', () => {
     const res = await kinesis.send(
       new UpdateChannelCommand({
         ChannelARN,
-        S3DestinationConfiguration: { DataFreshnessInSeconds: 120 },
+        S3DestinationConfiguration: { DataFreshnessInSeconds: 300 },
       }),
     );
     expect(res.$metadata.httpStatusCode).toBe(200);
@@ -1326,6 +1327,12 @@ describe('kinesis', () => {
     await waitUntilStreamExists(
       { client: kinesis, maxWaitTime: 30, minDelay: 1 },
       { StreamName: 'warm-stream' },
+    );
+    // Warm throughput needs the account's minimum throughput billing commitment.
+    await kinesis.send(
+      new UpdateAccountSettingsCommand({
+        MinimumThroughputBillingCommitment: { Status: 'ENABLED' },
+      }),
     );
     const res = await kinesis.send(
       new UpdateStreamWarmThroughputCommand({ StreamName: 'warm-stream', WarmThroughputMiBps: 10 }),

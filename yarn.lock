@@ -205,6 +205,23 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@aws-sdk/client-route-53@npm:3.1168.0":
+  version: 3.1168.0
+  resolution: "@aws-sdk/client-route-53@npm:3.1168.0"
+  dependencies:
+    "@aws-sdk/core": "npm:^3.981.0"
+    "@aws-sdk/credential-provider-node": "npm:^3.972.97"
+    "@aws-sdk/middleware-sdk-route53": "npm:^3.972.29"
+    "@aws-sdk/types": "npm:^3.975.1"
+    "@smithy/core": "npm:^3.40.0"
+    "@smithy/fetch-http-handler": "npm:^5.8.1"
+    "@smithy/node-http-handler": "npm:^4.14.2"
+    "@smithy/types": "npm:^4.20.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/9cdccc7ef989ba4fee264da98d137ce42c3248f96fff9ce6aa5ed0c2f872e0e34cb51ebe30893163d1a006be4c69dd2334ea1a11074df9a4e28c49c7232a1700
+  languageName: node
+  linkType: hard
+
 "@aws-sdk/client-s3@npm:^3.1168.0":
   version: 3.1168.0
   resolution: "@aws-sdk/client-s3@npm:3.1168.0"
@@ -511,6 +528,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@aws-sdk/middleware-sdk-route53@npm:^3.972.29":
+  version: 3.972.30
+  resolution: "@aws-sdk/middleware-sdk-route53@npm:3.972.30"
+  dependencies:
+    "@aws-sdk/types": "npm:^3.975.2"
+    "@smithy/types": "npm:^4.21.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/b8c053f8a5aa301a10632c7161f22fb17028755fd80ada7ce8b77ae573d6b73dee08b4a391a83722d9fa80a719bb8429480e5ff8c2e289a8e0c471386f98a825
+  languageName: node
+  linkType: hard
+
 "@aws-sdk/middleware-sdk-s3@npm:^3.972.89":
   version: 3.972.89
   resolution: "@aws-sdk/middleware-sdk-s3@npm:3.972.89"
@@ -586,6 +614,16 @@ __metadata:
     "@smithy/types": "npm:^4.20.0"
     tslib: "npm:^2.6.2"
   checksum: 10c0/74075c70c528f64af375e69361bf2b04886e1c23de3fac2be1e15b6fc048f2873c3d8fa00ec01ba0d36210e4db0037ea6feabec641e80377a9741a8118290333
+  languageName: node
+  linkType: hard
+
+"@aws-sdk/types@npm:^3.975.2":
+  version: 3.975.2
+  resolution: "@aws-sdk/types@npm:3.975.2"
+  dependencies:
+    "@smithy/types": "npm:^4.21.0"
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/7a4aa35430c90ac8b947a05f8e2df1d1b05c62684719d01c9d594863f4eaacb09426c0c7559bc46b28f509587c64535fe909764120f58cf05e687aebc97ad032
   languageName: node
   linkType: hard
 
@@ -2072,6 +2110,7 @@ __metadata:
     "@aws-sdk/client-kinesis": "npm:^3.1168.0"
     "@aws-sdk/client-kms": "npm:^3.1168.0"
     "@aws-sdk/client-lambda": "npm:^3.1168.0"
+    "@aws-sdk/client-route-53": "npm:3.1168.0"
     "@aws-sdk/client-s3": "npm:^3.1168.0"
     "@aws-sdk/client-secrets-manager": "npm:^3.1168.0"
     "@aws-sdk/client-sfn": "npm:^3.1168.0"
@@ -2150,6 +2189,15 @@ __metadata:
   dependencies:
     tslib: "npm:^2.6.2"
   checksum: 10c0/dc105f8ca1c3e1475da470a5b442ab73947144282e5d22c57dad22854983979a23725346d6227686f77c7621690ab5f28b3def286acf839258fb93691f7a02ec
+  languageName: node
+  linkType: hard
+
+"@smithy/types@npm:^4.21.0":
+  version: 4.21.0
+  resolution: "@smithy/types@npm:4.21.0"
+  dependencies:
+    tslib: "npm:^2.6.2"
+  checksum: 10c0/1dc028f8dc8b7b61129b8e51d7558686d74191938ebea47964c7d50bcb493362af666fd1fdcd9deb285e4d1d603cc38f1e62f7134a93c65a86fc7876d4607c72
   languageName: node
   linkType: hard
 

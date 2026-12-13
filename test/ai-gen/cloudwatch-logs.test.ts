@@ -120,16 +120,84 @@ import {
   UpdateLookupTableCommand,
   UpdateScheduledQueryCommand,
 } from '@aws-sdk/client-cloudwatch-logs';
-import { CreateVpcCommand, CreateVpcEndpointCommand, EC2Client } from '@aws-sdk/client-ec2';
+import {
+  CreateVpcCommand,
+  CreateVpcEndpointCommand,
+  EC2Client,
+  ModifyVpcAttributeCommand,
+} from '@aws-sdk/client-ec2';
+import { CreateRoleCommand, IAMClient, PutRolePolicyCommand } from '@aws-sdk/client-iam';
 import {
   CreateStreamCommand,
   DescribeStreamSummaryCommand,
   KinesisClient,
+  waitUntilStreamExists,
 } from '@aws-sdk/client-kinesis';
 import { CreateKeyCommand, KMSClient } from '@aws-sdk/client-kms';
-import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
+import { CreateBucketCommand, PutBucketPolicyCommand, S3Client } from '@aws-sdk/client-s3';
 import { describe, expect, it } from 'vitest';
 import { AwsEmulator } from '../../lib/index.js';
+
+/**
+ * A destination's role is assumed by CloudWatch Logs, which test-delivers a record to the
+ * Kinesis stream under it.
+ */
+async function createCwlToKinesisRole(aws: AwsEmulator): Promise<void> {
+  const iam = new IAMClient(aws.clientConfig());
+  await iam.send(
+    new CreateRoleCommand({
+      RoleName: 'cwl-to-kinesis',
+      AssumeRolePolicyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'logs.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      }),
+    }),
+  );
+  await iam.send(
+    new PutRolePolicyCommand({
+      RoleName: 'cwl-to-kinesis',
+      PolicyName: 'put-record',
+      PolicyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Action: 'kinesis:PutRecord', Resource: '*' }],
+      }),
+    }),
+  );
+}
+
+/** An export task's bucket must let CloudWatch Logs read its ACL and write objects. */
+async function createExportBucket(aws: AwsEmulator, bucket: string): Promise<void> {
+  const s3 = new S3Client(aws.clientConfig());
+  await s3.send(new CreateBucketCommand({ Bucket: bucket }));
+  await s3.send(
+    new PutBucketPolicyCommand({
+      Bucket: bucket,
+      Policy: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'logs.amazonaws.com' },
+            Action: 's3:GetBucketAcl',
+            Resource: `arn:aws:s3:::${bucket}`,
+          },
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'logs.amazonaws.com' },
+            Action: 's3:PutObject',
+            Resource: `arn:aws:s3:::${bucket}/*`,
+          },
+        ],
+      }),
+    }),
+  );
+}
 
 describe('cloudwatch-logs', () => {
   it('AssociateKmsKey', async () => {
@@ -199,8 +267,7 @@ describe('cloudwatch-logs', () => {
         logEvents: [{ timestamp: Date.now(), message: 'hello world' }],
       }),
     );
-    const s3 = new S3Client(aws.clientConfig());
-    await s3.send(new CreateBucketCommand({ Bucket: 'export-export-cancel' }));
+    await createExportBucket(aws, 'export-export-cancel');
     const { taskId } = await logs.send(
       new CreateExportTaskCommand({
         logGroupName: '/export/cancel',
@@ -278,8 +345,7 @@ describe('cloudwatch-logs', () => {
         logEvents: [{ timestamp: Date.now(), message: 'hello world' }],
       }),
     );
-    const s3 = new S3Client(aws.clientConfig());
-    await s3.send(new CreateBucketCommand({ Bucket: 'export-export-create' }));
+    await createExportBucket(aws, 'export-export-create');
     const { taskId } = await logs.send(
       new CreateExportTaskCommand({
         logGroupName: '/export/create',
@@ -438,9 +504,11 @@ describe('cloudwatch-logs', () => {
       }),
     );
     await logs.send(new DeleteDataProtectionPolicyCommand({ logGroupIdentifier: '/dpp/delete' }));
-    await expect(
-      logs.send(new GetDataProtectionPolicyCommand({ logGroupIdentifier: '/dpp/delete' })),
-    ).rejects.toThrow(/does not exist/);
+    // A log group with no policy is answered with a page that reports none.
+    const res = await logs.send(
+      new GetDataProtectionPolicyCommand({ logGroupIdentifier: '/dpp/delete' }),
+    );
+    expect(res.policyDocument).toBeUndefined();
   });
 
   it('DeleteDelivery', async () => {
@@ -555,8 +623,13 @@ describe('cloudwatch-logs', () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'doomed-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'doomed-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'doomed-destination-stream' }),
@@ -769,8 +842,13 @@ describe('cloudwatch-logs', () => {
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/sub/delete' }));
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'doomed-sub-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'doomed-sub-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'doomed-sub-destination-stream' }),
@@ -824,6 +902,13 @@ describe('cloudwatch-logs', () => {
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/syslog/delete' }));
     const ec2 = new EC2Client(aws.clientConfig());
     const { Vpc } = await ec2.send(new CreateVpcCommand({ CidrBlock: '10.0.0.0/16' }));
+    // An interface endpoint with private DNS needs the VPC's DNS support and hostnames on.
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsSupport: { Value: true } }),
+    );
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsHostnames: { Value: true } }),
+    );
     const { VpcEndpoint } = await ec2.send(
       new CreateVpcEndpointCommand({
         VpcId: Vpc?.VpcId,
@@ -976,8 +1061,13 @@ describe('cloudwatch-logs', () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'described-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'described-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'described-destination-stream' }),
@@ -1009,8 +1099,7 @@ describe('cloudwatch-logs', () => {
         logEvents: [{ timestamp: Date.now(), message: 'hello world' }],
       }),
     );
-    const s3 = new S3Client(aws.clientConfig());
-    await s3.send(new CreateBucketCommand({ Bucket: 'export-export-describe' }));
+    await createExportBucket(aws, 'export-export-describe');
     const { taskId } = await logs.send(
       new CreateExportTaskCommand({
         logGroupName: '/export/describe',
@@ -1229,8 +1318,13 @@ describe('cloudwatch-logs', () => {
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/sub/describe' }));
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'described-sub-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'described-sub-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'described-sub-destination-stream' }),
@@ -1891,6 +1985,13 @@ describe('cloudwatch-logs', () => {
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/syslog/list' }));
     const ec2 = new EC2Client(aws.clientConfig());
     const { Vpc } = await ec2.send(new CreateVpcCommand({ CidrBlock: '10.0.0.0/16' }));
+    // An interface endpoint with private DNS needs the VPC's DNS support and hostnames on.
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsSupport: { Value: true } }),
+    );
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsHostnames: { Value: true } }),
+    );
     const { VpcEndpoint } = await ec2.send(
       new CreateVpcEndpointCommand({
         VpcId: Vpc?.VpcId,
@@ -2068,8 +2169,13 @@ describe('cloudwatch-logs', () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'put-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'put-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'put-destination-stream' }),
@@ -2088,8 +2194,13 @@ describe('cloudwatch-logs', () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'policy-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'policy-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'policy-destination-stream' }),
@@ -2271,8 +2382,13 @@ describe('cloudwatch-logs', () => {
     const logs = new CloudWatchLogsClient(aws.clientConfig());
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/sub/put' }));
     const kinesis = new KinesisClient(aws.clientConfig());
+    await createCwlToKinesisRole(aws);
     await kinesis.send(
       new CreateStreamCommand({ StreamName: 'put-sub-destination-stream', ShardCount: 1 }),
+    );
+    await waitUntilStreamExists(
+      { client: kinesis, maxWaitTime: 30, minDelay: 1 },
+      { StreamName: 'put-sub-destination-stream' },
     );
     const { StreamDescriptionSummary } = await kinesis.send(
       new DescribeStreamSummaryCommand({ StreamName: 'put-sub-destination-stream' }),
@@ -2320,6 +2436,13 @@ describe('cloudwatch-logs', () => {
     await logs.send(new CreateLogGroupCommand({ logGroupName: '/syslog/put' }));
     const ec2 = new EC2Client(aws.clientConfig());
     const { Vpc } = await ec2.send(new CreateVpcCommand({ CidrBlock: '10.0.0.0/16' }));
+    // An interface endpoint with private DNS needs the VPC's DNS support and hostnames on.
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsSupport: { Value: true } }),
+    );
+    await ec2.send(
+      new ModifyVpcAttributeCommand({ VpcId: Vpc?.VpcId, EnableDnsHostnames: { Value: true } }),
+    );
     const { VpcEndpoint } = await ec2.send(
       new CreateVpcEndpointCommand({
         VpcId: Vpc?.VpcId,

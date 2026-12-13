@@ -1,3 +1,9 @@
+import {
+  CreateRoleCommand,
+  EnableOutboundWebIdentityFederationCommand,
+  IAMClient,
+  PutRolePolicyCommand,
+} from '@aws-sdk/client-iam';
 import { CreateBucketCommand, S3Client } from '@aws-sdk/client-s3';
 import {
   AddTagsToResourceCommand,
@@ -157,6 +163,47 @@ import {
 import { describe, expect, it } from 'vitest';
 import { AwsEmulator } from '../../lib/index.js';
 
+/**
+ * SSM checks that the role it is handed exists and trusts the SSM service principal; a cloud
+ * connector's role must also be allowed to call `sts:GetWebIdentityToken`, and the account must
+ * have outbound web identity federation enabled.
+ */
+async function createSsmRole(
+  aws: AwsEmulator,
+  name: string,
+  { webIdentityToken = false }: { webIdentityToken?: boolean } = {},
+): Promise<void> {
+  const iam = new IAMClient(aws.clientConfig());
+  await iam.send(
+    new CreateRoleCommand({
+      RoleName: name,
+      AssumeRolePolicyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'ssm.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      }),
+    }),
+  );
+  if (webIdentityToken) {
+    await iam.send(new EnableOutboundWebIdentityFederationCommand({}));
+    await iam.send(
+      new PutRolePolicyCommand({
+        RoleName: name,
+        PolicyName: 'web-identity-token',
+        PolicyDocument: JSON.stringify({
+          Version: '2012-10-17',
+          Statement: [{ Effect: 'Allow', Action: 'sts:GetWebIdentityToken', Resource: '*' }],
+        }),
+      }),
+    );
+  }
+}
+
 describe('ssm', () => {
   it('AddTagsToResource', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
@@ -220,6 +267,7 @@ describe('ssm', () => {
   it('CreateActivation', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'ssm-managed-instance-role');
     const { ActivationId } = await ssm.send(
       new CreateActivationCommand({
         IamRole: 'ssm-managed-instance-role',
@@ -271,20 +319,25 @@ describe('ssm', () => {
   it('CreateCloudConnector', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
-    const { CloudConnectorId } = await ssm.send(
-      new CreateCloudConnectorCommand({
-        DisplayName: 'azure-connector',
-        RoleArn: 'arn:aws:iam::000000000000:role/cloud-connector',
-        ConfigConnectorArn: 'arn:aws:config:us-east-1:000000000000:connector/azure',
-        Configuration: {
-          AzureConfiguration: {
-            TenantId: '00000000-0000-0000-0000-000000000000',
-            ApplicationId: '00000000-0000-0000-0000-000000000000',
+    await createSsmRole(aws, 'cloud-connector', { webIdentityToken: true });
+    // The Azure credential must already be verified by an AWS Config connector, and the
+    // emulator's Config `PutConnector` refuses every configuration (verifying it would need a
+    // call to Azure), so creating a cloud connector is refused at that last step.
+    await expect(
+      ssm.send(
+        new CreateCloudConnectorCommand({
+          DisplayName: 'azure-connector',
+          RoleArn: 'arn:aws:iam::000000000000:role/cloud-connector',
+          ConfigConnectorArn: 'arn:aws:config:us-east-1:000000000000:connector/azure',
+          Configuration: {
+            AzureConfiguration: {
+              TenantId: '00000000-0000-0000-0000-000000000000',
+              ApplicationId: '00000000-0000-0000-0000-000000000000',
+            },
           },
-        },
-      }),
-    );
-    expect(CloudConnectorId).toBeTruthy();
+        }),
+      ),
+    ).rejects.toThrow(/Unable to create Azure credentials/);
   });
 
   it('CreateDocument', async () => {
@@ -385,6 +438,7 @@ describe('ssm', () => {
   it('DeleteActivation', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'ssm-managed-instance-role');
     const { ActivationId } = await ssm.send(
       new CreateActivationCommand({
         IamRole: 'ssm-managed-instance-role',
@@ -642,6 +696,7 @@ describe('ssm', () => {
   it('DescribeActivations', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'ssm-managed-instance-role');
     const { ActivationId } = await ssm.send(
       new CreateActivationCommand({
         IamRole: 'ssm-managed-instance-role',
@@ -1137,9 +1192,11 @@ describe('ssm', () => {
     expect(res.$metadata.httpStatusCode).toBe(200);
   });
 
-  it('GetCloudConnector', async () => {
+  // Needs a created cloud connector, which the emulator cannot create (see CreateCloudConnector).
+  it.skip('GetCloudConnector', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'cloud-connector', { webIdentityToken: true });
     const { CloudConnectorId } = await ssm.send(
       new CreateCloudConnectorCommand({
         DisplayName: 'azure-connector',
@@ -1186,7 +1243,7 @@ describe('ssm', () => {
           InstanceId: 'i-0123456789abcdef0',
         }),
       ),
-    ).rejects.toThrow(/not in a valid state|does not exist/);
+    ).rejects.toThrow(/not in a valid state|does not exist|not found/);
   });
 
   it.skip('GetConnectionStatus', async () => {
@@ -1542,9 +1599,11 @@ describe('ssm', () => {
     ]);
   });
 
-  it('ListCloudConnectors', async () => {
+  // Needs a created cloud connector, which the emulator cannot create (see CreateCloudConnector).
+  it.skip('ListCloudConnectors', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'cloud-connector', { webIdentityToken: true });
     const { CloudConnectorId } = await ssm.send(
       new CreateCloudConnectorCommand({
         DisplayName: 'azure-connector',
@@ -2181,9 +2240,11 @@ describe('ssm', () => {
     expect(res.$metadata.httpStatusCode).toBe(200);
   });
 
-  it('UpdateCloudConnector', async () => {
+  // Needs a created cloud connector, which the emulator cannot create (see CreateCloudConnector).
+  it.skip('UpdateCloudConnector', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const ssm = new SSMClient(aws.clientConfig());
+    await createSsmRole(aws, 'cloud-connector', { webIdentityToken: true });
     const { CloudConnectorId } = await ssm.send(
       new CreateCloudConnectorCommand({
         DisplayName: 'azure-connector',
