@@ -6,7 +6,7 @@ supported by Amazon Web Services. "AWS" is a trademark of Amazon.com, Inc. or
 its affiliates.
 
 The native binding (aws-emulator-node.<triple>.node) is built from AWS Emulator
-(https://github.com/aws/aws-emulator, v1.0.353), included as a git submodule at
+(https://github.com/aws/aws-emulator, v1.0.1215), included as a git submodule at
 vendor/aws-emulator/ with the changes in patches/. It includes:
 
 - AWS Emulator, licensed under CC0-1.0, except its vendor/ directory, which is

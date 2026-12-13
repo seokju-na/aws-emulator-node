@@ -56,7 +56,7 @@ Currently, only supports macOS `darwin-arm64` architecture.
 ## Upstream
 
 The native binding is built from [aws/aws-emulator](https://github.com/aws/aws-emulator)
-**v1.0.353** (commit `ca8a89de`), checked out as a git submodule at `vendor/aws-emulator`.
+**v1.0.1215** (commit `e2af9309`), checked out as a git submodule at `vendor/aws-emulator`.
 The submodule stays at that upstream commit.
 
 ### Patches
@@ -64,6 +64,7 @@ The submodule stays at that upstream commit.
 | Patch | Change | Reason |
 |---|---|---|
 | `0001-lambda-getrusage-non-linux.patch` | On non-Linux targets, the Lambda Python runtime counts page faults with `getrusage(RUSAGE_SELF)` instead of `RUSAGE_THREAD`. | `RUSAGE_THREAD` exists only on Linux, so upstream does not compile on macOS. On macOS the count covers the whole process, so the runtime's memory limit is less precise. |
+| `0002-appsync-recursion-limit.patch` | Raises the AppSync control-plane crate's `recursion_limit` to 256. | The realtime frame pump's async state machine overflows rustc's default query depth (128), so the crate does not compile. |
 
 ## License
 

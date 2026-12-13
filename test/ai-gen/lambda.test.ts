@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import { CreateRoleCommand, IAMClient } from '@aws-sdk/client-iam';
+import { CreateRoleCommand, IAMClient, PutRolePolicyCommand } from '@aws-sdk/client-iam';
 import {
   AddLayerVersionPermissionCommand,
   AddPermissionCommand,
@@ -97,6 +97,46 @@ import { CreateQueueCommand, GetQueueAttributesCommand, SQSClient } from '@aws-s
 import { describe, expect, it } from 'vitest';
 import { AwsEmulator } from '../../lib/index.js';
 
+/**
+ * A capacity provider's operator role must trust Lambda and let it read the VPC configuration
+ * the provider is handed.
+ */
+async function createCapacityOperatorRole(aws: AwsEmulator) {
+  const iam = new IAMClient(aws.clientConfig());
+  const { Role } = await iam.send(
+    new CreateRoleCommand({
+      RoleName: 'capacity-operator',
+      AssumeRolePolicyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'lambda.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      }),
+    }),
+  );
+  await iam.send(
+    new PutRolePolicyCommand({
+      RoleName: 'capacity-operator',
+      PolicyName: 'vpc-reads',
+      PolicyDocument: JSON.stringify({
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Action: ['ec2:DescribeSubnets', 'ec2:DescribeSecurityGroups'],
+            Resource: '*',
+          },
+        ],
+      }),
+    }),
+  );
+  return Role;
+}
+
 describe('lambda', () => {
   it('AddLayerVersionPermission', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
@@ -163,7 +203,7 @@ describe('lambda', () => {
     const res = await lambda.send(
       new CheckpointDurableExecutionCommand({
         DurableExecutionArn:
-          'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000-0000-0000-0000-000000000000',
+          'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000000000000000000000000000',
         CheckpointToken: 'dG9rZW4=',
       }),
     );
@@ -201,22 +241,7 @@ describe('lambda', () => {
   it('CreateCapacityProvider', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     const res = await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'my-capacity',
@@ -372,22 +397,7 @@ describe('lambda', () => {
   it('DeleteCapacityProvider', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'doomed-capacity',
@@ -459,6 +469,12 @@ describe('lambda', () => {
         EventSourceArn: attrs.Attributes?.QueueArn,
       }),
     );
+    // A mapping cannot be deleted while it is still `Creating`.
+    await expect
+      .poll(async () => (await lambda.send(new GetEventSourceMappingCommand({ UUID }))).State, {
+        timeout: 30_000,
+      })
+      .not.toBe('Creating');
     const res = await lambda.send(new DeleteEventSourceMappingCommand({ UUID }));
     expect(res.UUID).toBe(UUID);
   });
@@ -787,22 +803,7 @@ describe('lambda', () => {
   it('GetCapacityProvider', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'get-capacity',
@@ -849,7 +850,7 @@ describe('lambda', () => {
       lambda.send(
         new GetDurableExecutionCommand({
           DurableExecutionArn:
-            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000-0000-0000-0000-000000000000',
+            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000000000000000000000000000',
         }),
       ),
     ).rejects.toThrow(/not found|does not exist/i);
@@ -862,7 +863,7 @@ describe('lambda', () => {
       lambda.send(
         new GetDurableExecutionHistoryCommand({
           DurableExecutionArn:
-            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000-0000-0000-0000-000000000000',
+            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000000000000000000000000000',
         }),
       ),
     ).rejects.toThrow(/not found|does not exist/i);
@@ -874,7 +875,7 @@ describe('lambda', () => {
     const res = await lambda.send(
       new GetDurableExecutionStateCommand({
         DurableExecutionArn:
-          'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000-0000-0000-0000-000000000000',
+          'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000000000000000000000000000',
         CheckpointToken: 'dG9rZW4=',
       }),
     );
@@ -1099,22 +1100,7 @@ describe('lambda', () => {
   it.skip('GetFunctionScalingConfig', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     const { CapacityProvider } = await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'scaling-get-fn-capacity',
@@ -1533,22 +1519,7 @@ describe('lambda', () => {
   it('ListCapacityProviders', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'listed-capacity',
@@ -1712,22 +1683,7 @@ describe('lambda', () => {
   it('ListFunctionVersionsByCapacityProvider', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'versions-capacity',
@@ -2158,22 +2114,7 @@ describe('lambda', () => {
   it.skip('PutFunctionScalingConfig', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     const { CapacityProvider } = await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'scaling-put-fn-capacity',
@@ -2433,7 +2374,7 @@ describe('lambda', () => {
       lambda.send(
         new StopDurableExecutionCommand({
           DurableExecutionArn:
-            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000-0000-0000-0000-000000000000',
+            'arn:aws:lambda:us-east-1:000000000000:function:durable-fn:$LATEST/durable-execution/run-1/00000000000000000000000000000000',
         }),
       ),
     ).rejects.toThrow(/not found|does not exist/i);
@@ -2542,22 +2483,7 @@ describe('lambda', () => {
   it('UpdateCapacityProvider', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const lambda = new LambdaClient(aws.clientConfig());
-    const iam = new IAMClient(aws.clientConfig());
-    const { Role } = await iam.send(
-      new CreateRoleCommand({
-        RoleName: 'capacity-operator',
-        AssumeRolePolicyDocument: JSON.stringify({
-          Version: '2012-10-17',
-          Statement: [
-            {
-              Effect: 'Allow',
-              Principal: { Service: 'lambda.amazonaws.com' },
-              Action: 'sts:AssumeRole',
-            },
-          ],
-        }),
-      }),
-    );
+    const Role = await createCapacityOperatorRole(aws);
     await lambda.send(
       new CreateCapacityProviderCommand({
         CapacityProviderName: 'update-capacity',

@@ -58,6 +58,7 @@ import {
   UpdateEndpointCommand,
   UpdateEventBusCommand,
 } from '@aws-sdk/client-eventbridge';
+import { CreateHealthCheckCommand, Route53Client } from '@aws-sdk/client-route-53';
 import {
   CreateQueueCommand,
   GetQueueAttributesCommand,
@@ -67,6 +68,18 @@ import {
 } from '@aws-sdk/client-sqs';
 import { describe, expect, it } from 'vitest';
 import { AwsEmulator } from '../../lib/index.js';
+
+/** A failover endpoint's primary health check must exist in Route 53. */
+async function createHealthCheckArn(aws: AwsEmulator): Promise<string> {
+  const route53 = new Route53Client(aws.clientConfig());
+  const { HealthCheck } = await route53.send(
+    new CreateHealthCheckCommand({
+      CallerReference: crypto.randomUUID(),
+      HealthCheckConfig: { Type: 'HTTPS', FullyQualifiedDomainName: 'example.com', Port: 443 },
+    }),
+  );
+  return `arn:aws:route53:::healthcheck/${HealthCheck?.Id}`;
+}
 
 describe('eventbridge', () => {
   it.skip('ActivateEventSource', async () => {
@@ -165,6 +178,7 @@ describe('eventbridge', () => {
   it('CreateEndpoint', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const events = new EventBridgeClient(aws.clientConfig());
+    const healthCheck = await createHealthCheckArn(aws);
     await events.send(new CreateEventBusCommand({ Name: 'created-endpoint-bus' }));
     const west = new EventBridgeClient({ ...aws.clientConfig(), region: 'us-west-2' });
     await west.send(new CreateEventBusCommand({ Name: 'created-endpoint-bus' }));
@@ -174,7 +188,7 @@ describe('eventbridge', () => {
         RoutingConfig: {
           FailoverConfig: {
             Primary: {
-              HealthCheck: 'arn:aws:route53:::healthcheck/00000000-0000-0000-0000-000000000000',
+              HealthCheck: healthCheck,
             },
             Secondary: { Route: 'us-west-2' },
           },
@@ -306,6 +320,7 @@ describe('eventbridge', () => {
   it('DeleteEndpoint', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const events = new EventBridgeClient(aws.clientConfig());
+    const healthCheck = await createHealthCheckArn(aws);
     await events.send(new CreateEventBusCommand({ Name: 'doomed-endpoint-bus' }));
     const west = new EventBridgeClient({ ...aws.clientConfig(), region: 'us-west-2' });
     await west.send(new CreateEventBusCommand({ Name: 'doomed-endpoint-bus' }));
@@ -315,7 +330,7 @@ describe('eventbridge', () => {
         RoutingConfig: {
           FailoverConfig: {
             Primary: {
-              HealthCheck: 'arn:aws:route53:::healthcheck/00000000-0000-0000-0000-000000000000',
+              HealthCheck: healthCheck,
             },
             Secondary: { Route: 'us-west-2' },
           },
@@ -440,6 +455,7 @@ describe('eventbridge', () => {
   it('DescribeEndpoint', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const events = new EventBridgeClient(aws.clientConfig());
+    const healthCheck = await createHealthCheckArn(aws);
     await events.send(new CreateEventBusCommand({ Name: 'described-endpoint-bus' }));
     const west = new EventBridgeClient({ ...aws.clientConfig(), region: 'us-west-2' });
     await west.send(new CreateEventBusCommand({ Name: 'described-endpoint-bus' }));
@@ -449,7 +465,7 @@ describe('eventbridge', () => {
         RoutingConfig: {
           FailoverConfig: {
             Primary: {
-              HealthCheck: 'arn:aws:route53:::healthcheck/00000000-0000-0000-0000-000000000000',
+              HealthCheck: healthCheck,
             },
             Secondary: { Route: 'us-west-2' },
           },
@@ -634,6 +650,7 @@ describe('eventbridge', () => {
   it('ListEndpoints', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const events = new EventBridgeClient(aws.clientConfig());
+    const healthCheck = await createHealthCheckArn(aws);
     await events.send(new CreateEventBusCommand({ Name: 'listed-endpoint-bus' }));
     const west = new EventBridgeClient({ ...aws.clientConfig(), region: 'us-west-2' });
     await west.send(new CreateEventBusCommand({ Name: 'listed-endpoint-bus' }));
@@ -643,7 +660,7 @@ describe('eventbridge', () => {
         RoutingConfig: {
           FailoverConfig: {
             Primary: {
-              HealthCheck: 'arn:aws:route53:::healthcheck/00000000-0000-0000-0000-000000000000',
+              HealthCheck: healthCheck,
             },
             Secondary: { Route: 'us-west-2' },
           },
@@ -1151,6 +1168,7 @@ describe('eventbridge', () => {
   it('UpdateEndpoint', async () => {
     await using aws = new AwsEmulator({ telemetry: false, closeTimeout: 5_000 });
     const events = new EventBridgeClient(aws.clientConfig());
+    const healthCheck = await createHealthCheckArn(aws);
     await events.send(new CreateEventBusCommand({ Name: 'updated-endpoint-bus' }));
     const west = new EventBridgeClient({ ...aws.clientConfig(), region: 'us-west-2' });
     await west.send(new CreateEventBusCommand({ Name: 'updated-endpoint-bus' }));
@@ -1160,7 +1178,7 @@ describe('eventbridge', () => {
         RoutingConfig: {
           FailoverConfig: {
             Primary: {
-              HealthCheck: 'arn:aws:route53:::healthcheck/00000000-0000-0000-0000-000000000000',
+              HealthCheck: healthCheck,
             },
             Secondary: { Route: 'us-west-2' },
           },
