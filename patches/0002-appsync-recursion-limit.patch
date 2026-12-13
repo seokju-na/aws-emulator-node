@@ -1,0 +1,22 @@
+Subject: [PATCH] appsync: raise the crate's recursion limit
+
+The AppSync control-plane crate fails to compile with the default
+recursion limit (128):
+
+    error: queries overflow the depth limit!
+      = note: query depth increased by 130 when computing layout of
+              `{async fn body of service::event_api::realtime::carry_frames<S>()}`
+
+Raise it to 256, as rustc suggests. No behavior change.
+
+--- a/services/service-com-amazonaws-appsync-awsdeepdishcontrolplaneservice/src/lib.rs
++++ b/services/service-com-amazonaws-appsync-awsdeepdishcontrolplaneservice/src/lib.rs
+@@ -5,6 +5,8 @@
+ #![allow(non_camel_case_types)]
+ #![forbid(unsafe_code)]
+ #![doc(hidden)]
++// The realtime frame pump's async state machine is deeper than rustc's default query depth.
++#![recursion_limit = "256"]
+ //! Service crate for `com-amazonaws-appsync-awsdeepdishcontrolplaneservice`.
+ 
+ pub mod ops;
